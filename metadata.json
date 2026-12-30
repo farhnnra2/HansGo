@@ -1,0 +1,6 @@
+{
+  "name": "HansGo (ハンズ語)",
+  "description": "Aplikasi belajar bahasa Jepang interaktif dari nol dengan panduan terstruktur, Hiragana & Katakana, kosakata sehari-hari, latihan menulis, flashcard, dan kuis gamifikasi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
