@@ -1,6 +1,50 @@
 // Lightweight Japanese pronunciation & gamified UI chimes (no external audio files needed)
 
 let audioCtx: AudioContext | null = null;
+let cachedVoices: SpeechSynthesisVoice[] = [];
+let activeUtterance: SpeechSynthesisUtterance | null = null;
+let pendingSpeakTimer: number | null = null;
+let voicesListenerAttached = false;
+
+function refreshVoices(): SpeechSynthesisVoice[] {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return [];
+  }
+  const voices = window.speechSynthesis.getVoices();
+  if (voices.length > 0) {
+    cachedVoices = voices;
+  }
+  return cachedVoices;
+}
+
+function attachVoicesListener(): void {
+  if (voicesListenerAttached || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return;
+  }
+  voicesListenerAttached = true;
+  refreshVoices();
+  try {
+    window.speechSynthesis.addEventListener('voiceschanged', refreshVoices);
+  } catch {
+    window.speechSynthesis.onvoiceschanged = refreshVoices;
+  }
+}
+
+function pickJapaneseVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | undefined {
+  const exact = voices.filter((v) => v.lang.toLowerCase() === 'ja-jp' || v.lang.toLowerCase() === 'ja_jp');
+  if (exact.length > 0) {
+    // Prefer natural/Google/Kyoko/Nanami voices when available
+    return (
+      exact.find((v) => /google|natural|nanami|kyoko|haruka|otoya/i.test(v.name)) ?? exact[0]
+    );
+  }
+  return voices.find((v) => v.lang.toLowerCase().startsWith('ja'));
+}
+
+// Preload voices as soon as module runs in the browser
+if (typeof window !== 'undefined') {
+  attachVoicesListener();
+}
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -17,24 +61,93 @@ function getAudioContext(): AudioContext | null {
   return audioCtx;
 }
 
+function doSpeak(text: string, rate: number): void {
+  const synth = window.speechSynthesis;
+  const voices = refreshVoices();
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = 'ja-JP';
+  utterance.rate = rate;
+  utterance.pitch = 1.02;
+  utterance.volume = 1;
+
+  const jpVoice = pickJapaneseVoice(voices);
+  if (jpVoice) {
+    utterance.voice = jpVoice;
+  }
+
+  // Keep a module-level reference so Chromium does not garbage-collect mid-speech
+  activeUtterance = utterance;
+  utterance.onend = () => {
+    if (activeUtterance === utterance) {
+      activeUtterance = null;
+    }
+  };
+  utterance.onerror = () => {
+    if (activeUtterance === utterance) {
+      activeUtterance = null;
+    }
+  };
+
+  if (synth.paused) {
+    synth.resume();
+  }
+  synth.speak(utterance);
+}
+
 export function speakJapanese(text: string, rate = 0.9): boolean {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return false;
   }
-  try {
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'ja-JP';
-    utterance.rate = rate;
-    utterance.pitch = 1.05;
+  const cleanText = text.trim();
+  if (!cleanText) return false;
 
-    const voices = window.speechSynthesis.getVoices();
-    const jpVoice = voices.find((v) => v.lang.toLowerCase().startsWith('ja'));
-    if (jpVoice) {
-      utterance.voice = jpVoice;
+  try {
+    attachVoicesListener();
+    const synth = window.speechSynthesis;
+
+    if (pendingSpeakTimer !== null) {
+      window.clearTimeout(pendingSpeakTimer);
+      pendingSpeakTimer = null;
     }
 
-    window.speechSynthesis.speak(utterance);
+    const run = () => {
+      pendingSpeakTimer = null;
+      const voices = refreshVoices();
+      if (voices.length === 0) {
+        // Wait briefly for async voice loading on freshly opened tabs
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          try {
+            synth.removeEventListener('voiceschanged', finish);
+          } catch {
+            // Ignore cleanup issues
+          }
+          doSpeak(cleanText, rate);
+        };
+        try {
+          synth.addEventListener('voiceschanged', finish);
+        } catch {
+          // Ignore listener issues
+        }
+        window.setTimeout(finish, 350);
+      } else {
+        doSpeak(cleanText, rate);
+      }
+    };
+
+    if (synth.speaking || synth.pending) {
+      synth.cancel();
+      // Small delay prevents Chromium/Safari from silently dropping the next utterance after cancel()
+      pendingSpeakTimer = window.setTimeout(run, 50);
+    } else {
+      if (synth.paused) {
+        synth.resume();
+      }
+      run();
+    }
+
     return true;
   } catch {
     return false;

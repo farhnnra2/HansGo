@@ -29,6 +29,18 @@ const EXAMPLE_JA_ID = [
   'お名前は何ですか？',
 ];
 
+const LOADING_KANA = ['ほ', 'ん', 'や', 'く'];
+
+const LOADING_MESSAGES = [
+  'Gomennasai~ lagi ngaduk kamus Jepang dulu sebentar...',
+  'Sabar ya, si translator lagi naik kereta lokal bukan Shinkansen.',
+  'Maaf agak lama dikit — jalur gratisan lagi jalan kaki ke Tokyo.',
+  'Lagi nyusun partikel は・を・に biar nggak salah tempat, bentar ya!',
+  'Servernya lagi nyeruput matcha dulu biar fokus nerjemahin.',
+  'Tenang, nggak nge-hang kok! Hans masih nabung buat upgrade kecepatan.',
+  'Lagi ngecek kesopanan biar nggak keceplosan terlalu baku ke temen.',
+];
+
 function loadHistory(): TranslationResult[] {
   if (typeof window === 'undefined') return [];
   try {
@@ -52,6 +64,8 @@ export const TranslateView: React.FC = () => {
   const [showKana, setShowKana] = useState(true);
   const [showRomaji, setShowRomaji] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [loadingMsgIdx, setLoadingMsgIdx] = useState(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
 
   useEffect(() => {
     try {
@@ -60,6 +74,24 @@ export const TranslateView: React.FC = () => {
       // Ignore quota errors
     }
   }, [history]);
+
+  useEffect(() => {
+    if (!loading) {
+      setElapsedSec(0);
+      return;
+    }
+    setLoadingMsgIdx(Math.floor(Math.random() * LOADING_MESSAGES.length));
+    const secTimer = window.setInterval(() => {
+      setElapsedSec((s) => s + 1);
+    }, 1000);
+    const msgTimer = window.setInterval(() => {
+      setLoadingMsgIdx((i) => (i + 1) % LOADING_MESSAGES.length);
+    }, 2600);
+    return () => {
+      window.clearInterval(secTimer);
+      window.clearInterval(msgTimer);
+    };
+  }, [loading]);
 
   const handleSwapDirection = () => {
     const nextDir = direction === 'id-ja' ? 'ja-id' : 'id-ja';
@@ -309,9 +341,37 @@ export const TranslateView: React.FC = () => {
               </button>
             </div>
           ) : loading ? (
-            <div className="m-auto flex flex-col items-center gap-3 text-slate-500">
-              <Loader2 className="w-6 h-6 animate-spin text-sky-600" />
-              <p className="text-sm">Menyusun terjemahan & bedah partikel...</p>
+            <div className="m-auto flex flex-col items-center text-center gap-4 py-4 px-2 max-w-sm">
+              {/* Staggered hopping kana tiles spelling ほんやく (honyaku = terjemahan) */}
+              <div className="flex items-center justify-center gap-2 pt-2" aria-hidden="true">
+                {LOADING_KANA.map((ch, idx) => (
+                  <span
+                    key={ch}
+                    className="w-11 h-11 rounded-xl border font-jp text-xl font-extrabold flex items-center justify-center animate-kana-hop select-none"
+                    style={{ animationDelay: `${idx * 0.16}s` }}
+                  >
+                    {ch}
+                  </span>
+                ))}
+              </div>
+
+              <div className="w-40 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                <div className="h-full w-2/5 bg-sky-500 rounded-full animate-shimmer" />
+              </div>
+
+              <div className="space-y-1.5 min-h-[52px]">
+                <p
+                  key={loadingMsgIdx}
+                  className="text-sm font-medium text-slate-700 leading-relaxed animate-pop-in"
+                >
+                  {LOADING_MESSAGES[loadingMsgIdx]}
+                </p>
+                <p className="text-[11px] text-slate-400 tabular-nums">
+                  {elapsedSec >= 5
+                    ? `Makasih sudah sabar nunggu, versi hemat memang santai · ${elapsedSec} dtk`
+                    : `Sedang menerjemahkan · ${elapsedSec} dtk`}
+                </p>
+              </div>
             </div>
           ) : !result ? (
             <div className="m-auto text-center space-y-2 max-w-xs">

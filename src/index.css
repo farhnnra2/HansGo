@@ -96,3 +96,39 @@
 .animate-shake {
   animation: shake 0.3s ease-in-out;
 }
+
+@keyframes kanaHop {
+  0%, 70%, 100% {
+    transform: translateY(0) scale(1);
+    background-color: #f0f9ff;
+    border-color: #bae6fd;
+    color: #0284c7;
+  }
+  30% {
+    transform: translateY(-10px) scale(1.06);
+    background-color: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+  }
+}
+
+.animate-kana-hop {
+  animation: kanaHop 1.4s ease-in-out infinite;
+}
+
+@keyframes loadingShimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(260%); }
+}
+
+.animate-shimmer {
+  animation: loadingShimmer 1.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-kana-hop,
+  .animate-shimmer {
+    animation: none;
+  }
+}
+
