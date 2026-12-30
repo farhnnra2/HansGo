@@ -372,7 +372,15 @@ export default function App() {
           <p>
             <strong className="font-display font-bold text-slate-700">HansGo ハンズ語</strong> · Belajar bahasa Jepang santai dari nol. Progres tersimpan otomatis di browser ini.
           </p>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4">
+            <a
+              href="https://hans-es.vercel.app/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-slate-500 hover:text-sky-700 font-medium transition-colors"
+            >
+              Belajar Spanyol di HansEs →
+            </a>
             <button
               type="button"
               onClick={() => setShowWelcome(true)}
