@@ -1,10 +1,15 @@
-// Lightweight Japanese pronunciation & gamified UI chimes (no external audio files needed)
+// Japanese pronunciation (Web Speech API + automatic /api/tts fallback for browsers
+// without a local ja-JP voice such as Brave on Windows) & gamified UI chimes.
 
 let audioCtx: AudioContext | null = null;
 let cachedVoices: SpeechSynthesisVoice[] = [];
 let activeUtterance: SpeechSynthesisUtterance | null = null;
+let activeHtmlAudio: HTMLAudioElement | null = null;
 let pendingSpeakTimer: number | null = null;
 let voicesListenerAttached = false;
+
+const ttsCache = new Map<string, string>();
+const MAX_TTS_CACHE = 80;
 
 function refreshVoices(): SpeechSynthesisVoice[] {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
@@ -33,7 +38,6 @@ function attachVoicesListener(): void {
 function pickJapaneseVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | undefined {
   const exact = voices.filter((v) => v.lang.toLowerCase() === 'ja-jp' || v.lang.toLowerCase() === 'ja_jp');
   if (exact.length > 0) {
-    // Prefer natural/Google/Kyoko/Nanami voices when available
     return (
       exact.find((v) => /google|natural|nanami|kyoko|haruka|otoya/i.test(v.name)) ?? exact[0]
     );
@@ -41,7 +45,6 @@ function pickJapaneseVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice
   return voices.find((v) => v.lang.toLowerCase().startsWith('ja'));
 }
 
-// Preload voices as soon as module runs in the browser
 if (typeof window !== 'undefined') {
   attachVoicesListener();
 }
@@ -61,21 +64,78 @@ function getAudioContext(): AudioContext | null {
   return audioCtx;
 }
 
-function doSpeak(text: string, rate: number): void {
+function stopActiveHtmlAudio(): void {
+  if (activeHtmlAudio) {
+    try {
+      activeHtmlAudio.pause();
+      activeHtmlAudio.currentTime = 0;
+    } catch {
+      // Ignore cleanup issues
+    }
+    activeHtmlAudio = null;
+  }
+}
+
+function playDataUrl(dataUrl: string, rate: number): void {
+  stopActiveHtmlAudio();
+  const audio = new Audio(dataUrl);
+  audio.playbackRate = rate < 0.75 ? 0.65 : 1.0;
+  try {
+    (audio as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = true;
+  } catch {
+    // Ignore if unsupported
+  }
+  activeHtmlAudio = audio;
+  audio.onended = () => {
+    if (activeHtmlAudio === audio) activeHtmlAudio = null;
+  };
+  audio.onerror = () => {
+    if (activeHtmlAudio === audio) activeHtmlAudio = null;
+  };
+  audio.play().catch(() => undefined);
+}
+
+async function speakViaServerFallback(text: string, rate: number): Promise<void> {
+  if (text.length > 200) return;
+
+  const cached = ttsCache.get(text);
+  if (cached) {
+    playDataUrl(cached, rate);
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
+    if (!data?.audioBase64) return;
+    const mime = data.mimeType || 'audio/wav';
+    const dataUrl = `data:${mime};base64,${data.audioBase64}`;
+
+    if (ttsCache.size >= MAX_TTS_CACHE) {
+      const firstKey = ttsCache.keys().next().value;
+      if (firstKey) ttsCache.delete(firstKey);
+    }
+    ttsCache.set(text, dataUrl);
+    playDataUrl(dataUrl, rate);
+  } catch {
+    // Network/API unavailable — silently fail without crashing UI
+  }
+}
+
+function doBrowserSpeak(text: string, rate: number, jpVoice: SpeechSynthesisVoice): void {
   const synth = window.speechSynthesis;
-  const voices = refreshVoices();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = 'ja-JP';
+  utterance.voice = jpVoice;
   utterance.rate = rate;
   utterance.pitch = 1.02;
   utterance.volume = 1;
 
-  const jpVoice = pickJapaneseVoice(voices);
-  if (jpVoice) {
-    utterance.voice = jpVoice;
-  }
-
-  // Keep a module-level reference so Chromium does not garbage-collect mid-speech
   activeUtterance = utterance;
   utterance.onend = () => {
     if (activeUtterance === utterance) {
@@ -86,6 +146,7 @@ function doSpeak(text: string, rate: number): void {
     if (activeUtterance === utterance) {
       activeUtterance = null;
     }
+    void speakViaServerFallback(text, rate);
   };
 
   if (synth.paused) {
@@ -95,13 +156,18 @@ function doSpeak(text: string, rate: number): void {
 }
 
 export function speakJapanese(text: string, rate = 0.9): boolean {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    return false;
-  }
+  if (typeof window === 'undefined') return false;
   const cleanText = text.trim();
   if (!cleanText) return false;
 
   try {
+    stopActiveHtmlAudio();
+
+    if (!('speechSynthesis' in window)) {
+      void speakViaServerFallback(cleanText, rate);
+      return true;
+    }
+
     attachVoicesListener();
     const synth = window.speechSynthesis;
 
@@ -110,46 +176,50 @@ export function speakJapanese(text: string, rate = 0.9): boolean {
       pendingSpeakTimer = null;
     }
 
-    const run = () => {
+    const execute = () => {
       pendingSpeakTimer = null;
       const voices = refreshVoices();
-      if (voices.length === 0) {
-        // Wait briefly for async voice loading on freshly opened tabs
-        let done = false;
-        const finish = () => {
-          if (done) return;
-          done = true;
-          try {
-            synth.removeEventListener('voiceschanged', finish);
-          } catch {
-            // Ignore cleanup issues
-          }
-          doSpeak(cleanText, rate);
-        };
-        try {
-          synth.addEventListener('voiceschanged', finish);
-        } catch {
-          // Ignore listener issues
-        }
-        window.setTimeout(finish, 350);
+      const jpVoice = pickJapaneseVoice(voices);
+      if (jpVoice) {
+        doBrowserSpeak(cleanText, rate, jpVoice);
       } else {
-        doSpeak(cleanText, rate);
+        // No local ja-JP voice installed (common on Brave Windows) -> use /api/tts fallback
+        void speakViaServerFallback(cleanText, rate);
       }
     };
 
     if (synth.speaking || synth.pending) {
       synth.cancel();
-      // Small delay prevents Chromium/Safari from silently dropping the next utterance after cancel()
-      pendingSpeakTimer = window.setTimeout(run, 50);
-    } else {
-      if (synth.paused) {
-        synth.resume();
+      pendingSpeakTimer = window.setTimeout(execute, 50);
+      return true;
+    }
+
+    const voices = refreshVoices();
+    if (voices.length === 0) {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        try {
+          synth.removeEventListener('voiceschanged', finish);
+        } catch {
+          // Ignore cleanup issues
+        }
+        execute();
+      };
+      try {
+        synth.addEventListener('voiceschanged', finish);
+      } catch {
+        // Ignore listener issues
       }
-      run();
+      window.setTimeout(finish, 300);
+    } else {
+      execute();
     }
 
     return true;
   } catch {
+    void speakViaServerFallback(cleanText, rate);
     return false;
   }
 }

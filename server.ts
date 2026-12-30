@@ -3,6 +3,7 @@ import express, { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { handleTranslatePayload } from './server/translate.ts';
+import { handleTtsPayload } from './server/tts.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -19,6 +20,11 @@ app.get('/api/health', (_req: Request, res: Response) => {
 
 app.post('/api/translate', async (req: Request, res: Response) => {
   const result = await handleTranslatePayload(req.body ?? {});
+  res.status(result.status).json(result.body);
+});
+
+app.post('/api/tts', async (req: Request, res: Response) => {
+  const result = await handleTtsPayload(req.body ?? {});
   res.status(result.status).json(result.body);
 });
 
